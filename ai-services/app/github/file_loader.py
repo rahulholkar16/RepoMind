@@ -28,7 +28,9 @@ def load_repo (repo_path: str):
                 Document(
                     page_content=content,
                     metadata={
-                        "source": str(file)
+                        "source": str(file),
+                        "file_name": file.name,
+                        "extension": file.suffix
                     }
                 )
             )

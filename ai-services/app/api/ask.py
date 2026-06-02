@@ -1,6 +1,6 @@
 from fastapi import APIRouter;
 from app.schemas.ask import AskRequest;
-from app.rag.qa import ask_question;
+from app.services.qa import ask_question;
 
 router = APIRouter(prefix="/ask", tags=["Ask"]);
 

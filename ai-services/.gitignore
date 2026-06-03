@@ -4,3 +4,4 @@ __pycache__
 data
 .gitignore
 data/repos
+chroma_db

@@ -76,3 +76,25 @@ def tech_stack_prompt (context: str):
 
       {context}
    """
+
+ARCHITECTURE_PROMPT = """
+You are a Senior Software Architect.
+
+Analyze the repository.
+
+Explain:
+
+1. Project purpose
+2. High level architecture
+3. Main modules
+4. Data flow
+5. Authentication flow
+6. Database flow
+7. API flow
+
+Repository Context:
+
+{context}
+
+Return a detailed architecture report.
+"""

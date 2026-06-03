@@ -54,3 +54,25 @@ Provide:
 3. Files referenced
 4. Relevant code snippets if necessary
 """
+
+def tech_stack_prompt (context: str):
+   return f"""
+      You are a senior software architect.
+
+      Analyze repository files.
+
+      Identify:
+
+      - Frontend Framework
+      - Backend Framework
+      - Database
+      - ORM
+      - Authentication
+      - State Management
+      - Styling Library
+      - Deployment Technologies
+
+      Repository:
+
+      {context}
+   """

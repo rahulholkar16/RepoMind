@@ -1,7 +1,15 @@
+# Python
+.venv/
+__pycache__/
+
+# Env
 .env
-.venv
-__pycache__
-data
-.gitignore
-data/repos
-chroma_db
+
+# Data
+data/repos/
+
+# Vector DB
+chroma_db/
+
+# Python cache
+*.pyc

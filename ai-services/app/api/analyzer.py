@@ -5,6 +5,7 @@ from app.prompt.prompt import tech_stack_prompt;
 from fastapi import APIRouter;
 from app.github.repo_service import clone_repo;
 from app.schemas.repo import RepoRequest;
+from app.analyzers.architecture import analyze_architecture;
 
 router = APIRouter();
 
@@ -18,3 +19,11 @@ async def techStack (data: RepoRequest):
     answer = structured_llm.invoke(prompt);
     return {"answer": answer};
 
+@router.post("/repository/architecture")
+def architecture(data: RepoRequest):
+
+    repo_path = clone_repo(data.repo_url)
+
+    result = analyze_architecture(repo_path)
+
+    return result.model_dump()

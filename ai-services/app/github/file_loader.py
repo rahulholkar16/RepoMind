@@ -85,7 +85,6 @@ def load_repo(repo_path: str) -> list[Document]:
                         "directory": str(file.parent),
                         "type": get_file_type(file),
 
-                        # Convenience flags
                         "is_package": file.name == "package.json",
                         "is_schema": file.name == "schema.prisma",
                         "is_readme": file.name.lower() == "readme.md",
@@ -96,6 +95,6 @@ def load_repo(repo_path: str) -> list[Document]:
         except Exception as e:
             print(f"Error reading {file}: {e}")
 
-    print(f"Loaded {len(documents)} documents")
+    print(f"Loaded {documents[0]} documents")
 
     return documents

@@ -56,3 +56,34 @@ def search_file(repo_path: str, query: str) -> list[str]:
             )
 
     return sorted(matches)[:20]
+
+@tool
+def read_file(
+    repo_path: str,
+    file_path: str,
+) -> str:
+    """
+    Read file content.
+    Useful for understanding implementation details.
+    """
+
+    file = Path(repo_path) / file_path
+
+    if not file.exists():
+        return f"File not found: {file_path}"
+
+    if not file.is_file():
+        return f"Not a file: {file_path}"
+
+    try:
+        content = file.read_text(
+            encoding="utf-8",
+            errors="ignore"
+        )
+
+        return content
+
+    except Exception as e:
+        return f"Error reading file: {str(e)}"
+    
+

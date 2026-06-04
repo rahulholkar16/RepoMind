@@ -58,10 +58,7 @@ def search_file(repo_path: str, query: str) -> list[str]:
     return sorted(matches)[:20]
 
 @tool
-def read_file(
-    repo_path: str,
-    file_path: str,
-) -> str:
+def read_file(repo_path: str, file_path: str) -> str:
     """
     Read file content.
     Useful for understanding implementation details.
@@ -87,3 +84,38 @@ def read_file(
         return f"Error reading file: {str(e)}"
     
 
+@tool
+def search_code( repo_path: str, query: str) -> list[str]:
+    """
+    Search inside repository code.
+    Useful for finding sessions,
+    authentication, database queries,
+    API handlers, etc.
+    """
+
+    repo = Path(repo_path)
+
+    matches = []
+
+    query = query.lower()
+
+    for path in repo.rglob("*"):
+
+        if any(part in IGNORE_DIRS for part in path.parts):
+            continue
+
+        if not path.is_file():
+            continue
+
+        try:
+            content = path.read_text(
+                encoding="utf-8",
+                errors="ignore"
+            ).lower()
+
+            if query in content:
+                matches.append(str(path.relative_to(repo)))
+        except:
+            continue
+
+    return matches[:20]

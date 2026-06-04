@@ -30,5 +30,29 @@ def list_directory (repo_path: str):
     return sorted(result)[:500]
 
 @tool
-def search_file(query: str):
-    
+def search_file(repo_path: str, query: str) -> list[str]:
+    """
+    Search for files whose names match a query.
+
+    Useful for finding authentication,
+    database, API, middleware, and config files.
+    """
+
+    repo = Path(repo_path)
+    matches = []
+    query = query.lower()
+
+    for file in repo.rglob("*"):
+        if any(part in IGNORE_DIRS for part in file.parts):
+            continue
+
+        if not file.is_file():
+            continue
+        
+        filename = file.name.lower()
+        if query in filename:
+            matches.append(
+                str(file.relative_to(repo))
+            )
+
+    return sorted(matches)[:20]

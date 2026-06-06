@@ -1,5 +1,6 @@
 from pathlib import Path;
 from langchain.tools import tool;
+from app.github.getRepo import get_repository;
 
 # list directory tool
 
@@ -13,13 +14,14 @@ IGNORE_DIRS = {
     ".venv",
 }
 
+
 @tool
-def list_directory (repo_path: str):
+def list_directory ():
     """
     List repository files.
     Useful for understanding project structure before reading files.
     """
-    repo = Path(repo_path)
+    repo = Path(get_repository())
     result = []
     for path in repo.rglob("*"):
         if any(part in IGNORE_DIRS for part in path.parts):
@@ -30,7 +32,7 @@ def list_directory (repo_path: str):
     return sorted(result)[:500]
 
 @tool
-def search_file(repo_path: str, query: str) -> list[str]:
+def search_file(query: str) -> list[str]:
     """
     Search for files whose names match a query.
 
@@ -38,7 +40,7 @@ def search_file(repo_path: str, query: str) -> list[str]:
     database, API, middleware, and config files.
     """
 
-    repo = Path(repo_path)
+    repo = Path(get_repository())
     matches = []
     query = query.lower()
 
@@ -58,13 +60,13 @@ def search_file(repo_path: str, query: str) -> list[str]:
     return sorted(matches)[:20]
 
 @tool
-def read_file(repo_path: str, file_path: str) -> str:
+def read_file(file_path: str) -> str:
     """
     Read file content.
     Useful for understanding implementation details.
     """
 
-    file = Path(repo_path) / file_path
+    file = Path(get_repository()) / file_path
 
     if not file.exists():
         return f"File not found: {file_path}"
@@ -85,7 +87,7 @@ def read_file(repo_path: str, file_path: str) -> str:
     
 
 @tool
-def search_code( repo_path: str, query: str) -> list[str]:
+def search_code(query: str) -> list[str]:
     """
     Search inside repository code.
     Useful for finding sessions,
@@ -93,7 +95,7 @@ def search_code( repo_path: str, query: str) -> list[str]:
     API handlers, etc.
     """
 
-    repo = Path(repo_path)
+    repo = Path(get_repository())
 
     matches = []
 

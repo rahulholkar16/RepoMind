@@ -2,6 +2,7 @@ from pathlib import Path
 from langchain.tools import tool
 from app.github.getRepo import get_repository
 from app.rag.vector_store import get_vector_store
+from app.tools.safe_return import safe_return
 
 IGNORE_DIRS = {
     ".git", "node_modules", ".next", "dist",
@@ -48,7 +49,7 @@ def list_directory() -> list[str]:
         if path.is_file() and is_text_file(path):
             result.append(str(path.relative_to(repo)))
 
-    return sorted(result)[:MAX_FILES_LIST]
+    return safe_return(sorted(result)[:MAX_FILES_LIST])
 
 
 # ─────────────────────────────────────────
@@ -73,7 +74,7 @@ def search_file(query: str) -> list[str]:
         if query in file.name.lower():
             matches.append(str(file.relative_to(repo)))
 
-    return sorted(matches)[:MAX_SEARCH_RESULTS]
+    return safe_return(sorted(matches)[:MAX_SEARCH_RESULTS])
 
 
 # ─────────────────────────────────────────
@@ -161,7 +162,7 @@ def search_code(query: str) -> list[dict]:
         except:
             continue
 
-    return matches
+    return safe_return(matches)
 
 @tool
 def search_codebase(query: str) -> str:

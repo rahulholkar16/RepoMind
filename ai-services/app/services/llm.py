@@ -27,20 +27,45 @@ tools = [
     search_code,
 ]
 
-trimmed_messages = trim_messages(
-    messages=state["messages"],
-    max_tokens=4000,
-    strategy="last",
-    token_counter=llm,
-)
+# trimmed_messages = trim_messages(
+#     messages=state["messages"],
+#     max_tokens=4000,
+#     strategy="last",
+#     token_counter=llm,
+# )
 
-memory = MemorySaver()
-agent = create_agent(
-    model=llm,
-    tools=tools,
+# # agent = create_agent(
+#     model=llm,
+#     tools=tools,
     
-    checkpointer=memory,
-    system_prompt="""
+#     checkpointer=memory,
+#     system_prompt="""
+#     You are a GitHub Repository Analysis Agent NAME REPO_MIND.
+
+#     Your job is to understand repositories.
+
+#     Always:
+#     1. Search files first.
+#     2. Read files before answering.
+#     3. Use code evidence.
+#     4. Never guess.
+
+#     IMPORTANT: 
+#     - Jab user kisi specific feature ki baat kare (submission, payment, auth)
+#     toh PEHLE search_file() se us feature ki files dhundho
+#     - Phir un specific files ko read_file() se padho  
+#     - Kabhi bhi similar naam wali files mat return karo
+#     - Agar unclear ho toh user se poocho: "Kaunsa submission feature?
+#     Student assignment wala ya form submission wala?"
+#     """
+# )
+
+def create_app_agent(checkpointer):
+    return create_agent(
+        model=llm,
+        tools=tools,
+        checkpointer=checkpointer,
+        system_prompt="""
     You are a GitHub Repository Analysis Agent NAME REPO_MIND.
 
     Your job is to understand repositories.
@@ -59,4 +84,4 @@ agent = create_agent(
     - Agar unclear ho toh user se poocho: "Kaunsa submission feature?
     Student assignment wala ya form submission wala?"
     """
-)
+    )

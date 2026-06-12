@@ -1,11 +1,23 @@
 from fastapi import FastAPI;
+from contextlib import asynccontextmanager;
+from app.services.llm import create_app_agent
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from app.api.chat import router as ChatRouter;
 from app.api.repo import router as CloneRouter;
 from app.api.ask import router as AskRouter;
 from app.api.analyzer import router as TechStackRouter;
 from app.api.agent import router as AgentRouter;
+import app.state as state
 
-app = FastAPI();
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with AsyncSqliteSaver.from_conn_string("./agent_memory.db") as checkpointer:
+        state.agent = create_app_agent(checkpointer)
+        print("Agent ready with SQLite memory!")
+        yield
+    print("Agent shutting down...")
+
+app = FastAPI(lifespan=lifespan)
 
 app.include_router(ChatRouter);
 app.include_router(CloneRouter);

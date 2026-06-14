@@ -1,8 +1,8 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter;
 
 text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=3000,
-    chunk_overlap=500
+    chunk_size=1200,
+    chunk_overlap=150
 );
 
 IMPORTANT_FILES = {

@@ -17,9 +17,21 @@ TEXT_EXTENSIONS = {
     ".java", ".go", ".rs", ".cpp", ".c", ".h"
 }
 
-MAX_FILE_CHARS = 3000   # Per file limit
+MAX_FILE_CHARS = 1200   # Per file limit
 MAX_FILES_LIST = 80     # Directory listing limit
-MAX_SEARCH_RESULTS = 10 # Search results limit
+MAX_SEARCH_RESULTS = 6  # Search results limit
+MAX_TOOL_CHARS = 3600   # Hard cap for a single tool response
+MAX_CHUNK_CHARS = 1200  # Per retrieved vector chunk
+
+
+def trim_text(text: str, max_chars: int = MAX_TOOL_CHARS) -> str:
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "\n... [truncated to stay within model token limits]"
+
+
+def trim_chunk(text: str) -> str:
+    return trim_text(text, MAX_CHUNK_CHARS)
 
 
 def is_text_file(path: Path) -> bool:
@@ -112,7 +124,7 @@ def read_file(file_path: str, start_line: int = 1, end_line: int = 100) -> str:
         if len(chunk) > MAX_FILE_CHARS:
             chunk = chunk[:MAX_FILE_CHARS] + "\n... [truncated]"
 
-        return (
+        return trim_text(
             f"File: {file_path} "
             f"(lines {start+1}-{end} of {total})\n\n"
             + chunk
@@ -184,7 +196,7 @@ def search_codebase(query: str) -> str:
     # Relevant chunks dhundho
     results = vectorstore.similarity_search_with_score(
         query=query,
-        k=5  # Top 5 most relevant chunks
+        k=3  # Keep Groq requests below the on-demand TPM cap
     )
 
     if not results:
@@ -198,10 +210,10 @@ def search_codebase(query: str) -> str:
         output.append(
             f"📄 File: {doc.metadata['source']} "
             f"(relevance: {relevance}%)\n"
-            f"```\n{doc.page_content}\n```"
+            f"```\n{trim_chunk(doc.page_content)}\n```"
         )
 
-    return "\n\n---\n\n".join(output)
+    return trim_text("\n\n---\n\n".join(output))
 
 
 @tool
@@ -216,7 +228,7 @@ def search_bugs_in_file(file_path: str) -> str:
     # File ke chunks filter karo
     results = vectorstore.similarity_search(
         query="bug error exception vulnerability",
-        k=5,
+        k=3,
         filter={"source": file_path}
     )
 
@@ -226,7 +238,7 @@ def search_bugs_in_file(file_path: str) -> str:
     output = []
     for doc in results:
         output.append(
-            f"```\n{doc.page_content}\n```"
+            f"```\n{trim_chunk(doc.page_content)}\n```"
         )
 
-    return f"File: {file_path}\n\n" + "\n\n---\n\n".join(output)
+    return trim_text(f"File: {file_path}\n\n" + "\n\n---\n\n".join(output))

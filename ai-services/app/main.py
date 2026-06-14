@@ -17,7 +17,17 @@ async def lifespan(app: FastAPI):
         yield
     print("Agent shutting down...")
 
+from fastapi.middleware.cors import CORSMiddleware
+
 app = FastAPI(lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.include_router(ChatRouter);
 app.include_router(CloneRouter);

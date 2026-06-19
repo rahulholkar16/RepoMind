@@ -1,8 +1,6 @@
 from dotenv import load_dotenv;
 import os;
 # from langchain_google_genai import ChatGoogleGenerativeAI;
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
-from langgraph.checkpoint.memory import MemorySaver
 from langchain.agents import create_agent;
 from langchain.agents.middleware import SummarizationMiddleware;
 from app.tools.tools import list_directory, search_code, search_file, read_file, search_codebase, search_bugs_in_file
@@ -14,7 +12,7 @@ os.environ["GROQ_API_KEY"] = os.getenv("GROQ_API_KEY");
 llm = ChatGroq(
     model="qwen/qwen3-32b",  # Free, fast, smart
     temperature=0,
-    max_tokens=700,
+    max_tokens=2000,
     api_key=os.getenv("GROQ_API_KEY")   
 )
 

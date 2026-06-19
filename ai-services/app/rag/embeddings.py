@@ -1,14 +1,14 @@
-from langchain_huggingface import HuggingFaceEmbeddings
+# app/rag/embeddings.py
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+import os
 
 _embeddings = None
 
-def get_embeddings() -> HuggingFaceEmbeddings:
+def get_embeddings():
     global _embeddings
     if _embeddings is None:
-        print("Loading embedding model...")
-        _embeddings = HuggingFaceEmbeddings(
-            model_name="flax-sentence-embeddings/st-codesearch-distilroberta-base",
-            model_kwargs={"device": "cpu"},
-            encode_kwargs={"normalize_embeddings": True}
+        _embeddings = GoogleGenerativeAIEmbeddings(
+            model="gemini-embedding-2-preview",
+            google_api_key=os.getenv("GOOGLE_API_KEY")
         )
     return _embeddings

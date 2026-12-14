@@ -1,0 +1,276 @@
+x-logging: &default-logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 100M
+
+x-frontend-env: &frontend-env
+  DATABASE_URL: ${AI_DATABASE_URL}
+  CHECKPOINT_DATABASE_URL: ${AI_DATABASE_URL}?options=-csearch_path%3Dlanggraph,public
+  REDIS_URL: redis://redis:6379
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  AI_SERVICE_URL: http://ai-services:8000
+  WORKER_AI_SERVICE_URL: http://ai-services:8000
+  GITHUB_TOKEN: ${GITHUB_TOKEN}
+
+services:
+
+  # ==========================================
+  # PostgreSQL
+  # ==========================================
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: repomind_db
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    volumes:
+      - db:/var/lib/postgresql/data
+
+    restart: unless-stopped
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+    <<: *default-logging
+
+
+  # ==========================================
+  # Redis
+  # ==========================================
+  redis:
+    image: redis:alpine
+    container_name: repomind_redis
+
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+
+    volumes:
+      - redis_data:/data
+
+    restart: unless-stopped
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "redis-cli",
+          "ping"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    <<: *default-logging
+
+
+  # ==========================================
+  # AI Services - FastAPI
+  # ==========================================
+  ai-services:
+    build:
+      context: ./ai-services
+      dockerfile: Dockerfile
+
+    container_name: repomind_ai_services
+
+    env_file:
+      - ./ai-services/.env
+
+    environment:
+      DATABASE_URL: ${AI_DATABASE_URL}
+
+      CHECKPOINT_DATABASE_URL: ${AI_DATABASE_URL}?options=-csearch_path%3Dlanggraph,public
+
+      REDIS_URL: redis://redis:6379
+
+      FRONTEND_URL: http://frontend:3000
+
+      AUTH_AUDIENCE: http://localhost:3000
+
+      AUTO_MIGRATE_ON_STARTUP: "false"
+
+    restart: unless-stopped
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+      redis:
+        condition: service_healthy
+
+      ai-migrate:
+        condition: service_completed_successfully
+
+    ports:
+      - "8000:8000"
+
+    <<: *default-logging
+
+
+  # ==========================================
+  # Prisma Database Migration
+  # ==========================================
+  migrate:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: builder
+
+      args:
+        DATABASE_URL: ${AI_DATABASE_URL}
+
+    container_name: repomind_migrate
+
+    environment:
+      DATABASE_URL: ${AI_DATABASE_URL}
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    command:
+      - bunx
+      - prisma
+      - migrate
+      - deploy
+
+    <<: *default-logging
+
+
+  # ==========================================
+  # AI / LangGraph Database Migration
+  # ==========================================
+  ai-migrate:
+    build:
+      context: ./ai-services
+      dockerfile: Dockerfile
+
+    container_name: repomind_ai_migrate
+
+    env_file:
+      - ./ai-services/.env
+
+    environment:
+      CHECKPOINT_DATABASE_URL: ${AI_DATABASE_URL}?options=-csearch_path%3Dlanggraph,public
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    command:
+      - python
+      - -m
+      - scripts.migrate
+
+    <<: *default-logging
+
+
+
+  # ==========================================
+  # Frontend - Next.js
+  # ==========================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+
+      args:
+        DATABASE_URL: ${AI_DATABASE_URL}
+
+    container_name: repomind_frontend
+
+    env_file:
+      - ./frontend/.env
+
+    environment:
+      <<: *frontend-env
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    restart: unless-stopped
+
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+      ai-migrate:
+        condition: service_completed_successfully
+
+      redis:
+        condition: service_healthy
+
+      ai-services:
+        condition: service_started
+
+    ports:
+      - "3000:3000"
+
+    <<: *default-logging
+
+
+  # ==========================================
+  # Worker - Indexing
+  # ==========================================
+  worker:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.worker
+
+    container_name: repomind_worker
+
+    command:
+      - bun
+      - run
+      - worker:indexing
+
+    env_file:
+      - ./frontend/.env
+
+    environment:
+      <<: *frontend-env
+
+      NEXT_PUBLIC_API_URL: http://ai-services:8000
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    restart: unless-stopped
+
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+      ai-migrate:
+        condition: service_completed_successfully
+
+      redis:
+        condition: service_healthy
+
+      ai-services:
+        condition: service_started
+
+    <<: *default-logging
+
+
+# ==========================================
+# Volumes
+# ==========================================
+volumes:
+  db:
+  redis_data:

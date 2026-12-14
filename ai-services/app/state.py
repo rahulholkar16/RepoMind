@@ -1,1 +1,2 @@
-agent=None
+agent = None
+store = None

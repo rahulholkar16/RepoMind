@@ -13,3 +13,12 @@ chroma_db/
 
 # Python cache
 *.pyc
+
+.gitignore
+AGENT.md
+test
+logs/
+
+*.sh
+locustfile.py
+scripts/

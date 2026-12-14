@@ -1,14 +1,38 @@
 fastapi
-gitpython
+uvicorn
+python-dotenv
+
+# Database
+sqlalchemy
+asyncpg
+psycopg[binary]
+psycopg-pool
+
+# LangChain / LangGraph
 langchain
-langchain-pinecone
+langchain-core
 langchain-groq
-langchain-text-splitters
 langchain-google-genai
+langchain-pinecone
+langchain-text-splitters
 langgraph
 langgraph-checkpoint-postgres
-python-dotenv
-uvicorn
+langsmith
+
+# Vector DB
 pinecone
-psycopg[binary]
-langchain-community
+
+# Local embeddings (ONNX, CPU)
+fastembed
+
+# GitHub API
+requests
+
+# Utilities
+pydantic
+pyjwt[crypto]
+slowapi
+redis
+colorlog
+httpx
+cohere

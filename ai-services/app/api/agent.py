@@ -1,129 +1,183 @@
-from fastapi import APIRouter, HTTPException
-from app.schemas.agent import AgentRequest, AgentResponse, CodeBlockSchema
-from app.github.getRepo import set_repository
-from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+from fastapi import APIRouter, Request
+from sse_starlette.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel;
+from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage;
+import asyncio;
+import json;
+import logging;
+from app.utils.Repo_Full_Name_Extracter import extract_full_name;
+from app.utils.message_store import get_or_create_session_id, save_message, generate_and_save_title;
+from app.middleware.rate_limit import limiter
 import app.state as state
-import re
-from typing import Optional
+
+class AgentRequest(BaseModel):
+    repo_url:  str
+    question:  str
+    thread_id: str
+    repo_id:   str
+    branch:    str
 
 router = APIRouter();
-MAX_QUESTION_CHARS = 2000
+logger = logging.getLogger(__name__)
 
-
-def trim_question(question: str) -> str:
-    question = question.strip()
-    if len(question) <= MAX_QUESTION_CHARS:
-        return question
-    return (
-        question[:MAX_QUESTION_CHARS].rstrip()
-        + "\n... [question truncated to stay within model token limits]"
-    )
-
-
-def is_token_limit_error(error: Exception) -> bool:
-    message = str(error).lower()
-    return (
-        "request too large" in message
-        or "tokens per minute" in message
-        or "rate_limit_exceeded" in message
-    )
-
-def fix_messages(messages: list) -> list:
-    """
-    Empty tool messages remove karo — Groq crash karta hai inpe.
-    """
-    fixed = []
-    for msg in messages:
-        # ToolMessage empty hai toh fix karo
-        if isinstance(msg, ToolMessage):
-            if not msg.content or msg.content.strip() == "":
-                msg.content = "No results found."  # ✅ Empty nahi
-        
-        # AIMessage mein empty content fix karo
-        if isinstance(msg, AIMessage):
-            if not msg.content and not msg.tool_calls:
-                continue  # Skip karo
-        
-        fixed.append(msg)
-    return fixed
-
-def extract_tool_calls(messages: list) -> list:
-    """
-    Extract tool calls from the latest turn (since the last HumanMessage).
-    """
-    tool_calls = []
-    last_human_idx = -1
-    for idx in range(len(messages) - 1, -1, -1):
-        if isinstance(messages[idx], HumanMessage):
-            last_human_idx = idx
-            break
-
-    if last_human_idx != -1:
-        for idx in range(last_human_idx + 1, len(messages)):
-            msg = messages[idx]
-            if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-                for tc in msg.tool_calls:
-                    tool_calls.append({
-                        "name": tc.get("name", ""),
-                        "args": str(tc.get("args", ""))
-                    })
-    return tool_calls
-
-
-def parse_code_blocks(answer: str) -> tuple[str, Optional[CodeBlockSchema]]:
-    """
-    Parse markdown code blocks out of the text response.
-    """
-    pattern = r"```([a-zA-Z0-9+#-]+)?\n([\s\S]+?)\n```"
-    match = re.search(pattern, answer)
-
-    if match:
-        lang = match.group(1) or "tsx"
-        code = match.group(2)
-        explanation = re.sub(pattern, "", answer).strip()
-        explanation = re.sub(r"\n{3,}", "\n\n", explanation)
-        return explanation, CodeBlockSchema(language=lang, code=code)
+def extract_text(content):
+    # Groq/OpenAI
+    if isinstance(content, str):
+        return content
     
-    return answer, None
+    # Gemini
+    if isinstance(content, list):
+        text_parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                text_parts.append(block["text"])
+            elif isinstance(block, str):
+                text_parts.append(block)
+        return "\n".join(text_parts)
+    
+    return str(content)
 
+@limiter.limit("10/minute")
+@router.post("/agent/chat")
+async def agent_chat(request: Request, body: AgentRequest):
+    user_id = request.state.user_id
 
-@router.post("/agent/chat", response_model=AgentResponse)
-async def agent_chat(request: AgentRequest):
-    try:
-        set_repository(request.repo_url);
-        session_id = request.session_id or request.repo_url
-        config = {"configurable": {"thread_id": session_id}}
-        input_messages = fix_messages([
-            HumanMessage(content=trim_question(request.question))
-        ])
+    async def event_generator ():
+        session_id = None
+        assistant_text_parts = []
+
         try:
-            response = await state.agent.ainvoke({
-                "messages": input_messages
-            }, config=config)
-        except Exception as e:
-            if not is_token_limit_error(e):
-                raise
+            repo_full_name = extract_full_name(body.repo_url)
 
-            retry_config = {
-                "configurable": {
-                    "thread_id": f"{session_id}:token-limit-retry"
-                }
+            config = {"configurable": {"thread_id": body.thread_id}}
+            logger.debug("Thread ID:: %s", body.thread_id)
+
+            session_id = await get_or_create_session_id(body.thread_id, body.repo_id, body.question)
+            if session_id:
+                await save_message(session_id, "user", body.question)
+                asyncio.create_task(generate_and_save_title(session_id, body.question))
+
+            async for stream_mode, chunk in state.agent.astream(
+                {
+                    "messages": [HumanMessage(content=body.question)],
+                    "repo_url": body.repo_url,
+                    "repo_full_name": repo_full_name,
+                    "repo_id": body.repo_id,
+                    "user_id": user_id,
+                    "thread_id": body.thread_id,
+                    "pr_pending": None,
+                    "branch_pending": None,
+                    "branch": body.branch
+                },
+                config=config,
+                stream_mode=["updates", "messages"],
+            ):
+                    if stream_mode == "messages":
+                        msg_chunk, metadata = chunk
+                        node_name = (metadata or {}).get("langgraph_node")
+                        
+                        if node_name != "planner":
+                            continue
+                        if isinstance(msg_chunk, ToolMessage):
+                            continue
+                        if getattr(msg_chunk, "tool_calls", None) or getattr(msg_chunk, "tool_call_chunks", None):
+                            continue
+                        token_text = extract_text(msg_chunk.content)
+                        if token_text:
+                            logger.debug("TOKEN:: %r | raw content: %r", token_text, msg_chunk.content)
+                            assistant_text_parts.append(token_text)
+                            yield {
+                                "event": "message",
+                                "data": token_text,
+                            }
+                        continue
+
+                    for _, node_data in chunk.items():
+                        if not node_data:
+                            continue
+
+                        pr_pending = node_data.get("pr_pending")
+                        if pr_pending:
+                            logger.debug("PR_PROPOSAL:: %s", pr_pending)
+                            yield {
+                                "event": "pr_proposal",
+                                "data": json.dumps(pr_pending),
+                            }
+
+                        branch_pending = node_data.get("branch_pending")
+                        if branch_pending:
+                            logger.debug("BRANCH_PROPOSAL:: %s", branch_pending)
+                            yield {
+                                "event": "branch_proposal",
+                                "data": json.dumps(branch_pending),
+                            }
+
+                        messages = node_data.get("messages")
+                        if not messages:
+                            continue
+
+                        for msg in messages:
+
+                            if isinstance(msg, SystemMessage):
+                                continue
+
+                            if isinstance(msg, ToolMessage):
+                                logger.debug("TOOL_RESULT:: %s", msg.name)
+                                if session_id:
+                                    tool_call_entry = {"name": msg.name, "type": "tool_result"}
+                                    if msg.name == "propose_pull_request" and pr_pending:
+                                        tool_call_entry["pr_proposal"] = pr_pending
+                                    if msg.name == "propose_branch" and branch_pending:
+                                        tool_call_entry["branch_proposal"] = branch_pending
+                                    await save_message(
+                                        session_id,
+                                        "tool",
+                                        extract_text(msg.content) or (msg.name or "tool"),
+                                        tool_calls=[tool_call_entry],
+                                    )
+                                if msg.name not in ("propose_pull_request", "propose_branch"):
+                                    yield {
+                                        "event": "tool_result",
+                                        "data": msg.name or "tool",
+                                    }
+                                continue
+
+                            if isinstance(msg, AIMessage) and msg.tool_calls:
+                                for tc in msg.tool_calls:
+                                    logger.debug("TOOL_CALL:: %s", tc["name"])
+                                    if session_id:
+                                        await save_message(
+                                            session_id,
+                                            "tool",
+                                            tc["name"],
+                                            tool_calls=[{"name": tc["name"], "args": tc.get("args"), "type": "tool_call"}],
+                                        )
+                                    yield {
+                                        "event": "tool_call",
+                                        "data": tc["name"],
+                                    }
+                                continue
+
+            if session_id and assistant_text_parts:
+                await save_message(session_id, "assistant", "\n".join(assistant_text_parts))
+
+            yield {
+                "event": "done",
+                "data": "completed",
             }
-            response = await state.agent.ainvoke({
-                "messages": input_messages
-            }, config=retry_config)
 
-        all_messages = fix_messages(response["messages"])
-        answer = all_messages[-1].content
-
-        # Extract tool calls and parse code blocks using helper functions
-        tool_calls = extract_tool_calls(all_messages)
-        explanation, code_block = parse_code_blocks(answer)
-
-        return AgentResponse(
-            answer=explanation,
-            codeBlock=code_block,
-            toolCalls=tool_calls
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        except Exception as e:
+            if session_id and assistant_text_parts:
+                await save_message(session_id, "assistant", "\n".join(assistant_text_parts))
+            yield ServerSentEvent(
+                event="error",
+                data=str(e)
+            )
+        
+    return EventSourceResponse(
+        event_generator(),
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        }
+    )

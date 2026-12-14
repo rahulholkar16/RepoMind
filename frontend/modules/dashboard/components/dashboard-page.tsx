@@ -1,48 +1,99 @@
+"use client";
+
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "motion/react";
+import { useTheme } from "next-themes";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 
 import { LeftSidebar } from "../components/left-sidebar";
 import { ChatArea } from "../components/chat-area";
 import { RightPanel } from "../components/right-panel";
-import { useWindowSize } from "@/lib/hooks/use-window-size";
-import { useRootContext } from "@/components/RootContext";
+import { useWindowSize } from "@/shared/hooks/use-window-size";
+import { useDashboardStore } from "@/modules/dashboard/store/use-dashboard-store";
+import { ssrSafeStorage } from "@/shared/lib/ssr-safe-storage";
+import { safeRandomUUID } from "@/shared/lib/safe-random-uuid";
+import { authClient } from "@/lib/auth-client";
 
-interface RepoInfo {
-  owner: string;
-  name: string;
-  language: string;
-  stars: number;
-  description: string;
+/** Thin draggable divider between panels — highlights on hover/drag. */
+function ResizeHandle() {
+  return (
+    <Separator className="group relative w-[3px] flex-shrink-0 outline-none">
+      <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors group-hover:bg-primary group-data-[state=drag]:bg-primary" />
+    </Separator>
+  );
 }
 
 export function DashboardPage() {
-  
-  const { isDark, setIsDark } = useRootContext();
+
+  // Route guard — mirrors leetcode_clone's create-problem-view.tsx pattern:
+  // AuthLayer (root layout) already waited for the session to resolve, so by
+  // the time this component mounts `isPending` is false. If there's no
+  // session, bounce to /login (preserving where the user was headed).
+  const { data: session } = authClient.useSession();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!session) {
+      router.push("/login?next=/dashboard");
+    }
+  }, [session, router]);
+
+  const { resolvedTheme, setTheme } = useTheme();
+  const isDark = resolvedTheme ? resolvedTheme === "dark" : true;
+  const setIsDark = (v: boolean) => setTheme(v ? "dark" : "light");
+
   const { width } = useWindowSize();
 
   const isMobile  = width < 768;
   const isTablet  = width >= 768 && width < 1024;
   const isDesktop = width >= 1024;
 
-  const [connectedRepo, setConnectedRepo] = useState<RepoInfo | null>(null);
-  const [activeSession, setActiveSession] = useState("1");
-  const [sidebarOpen,   setSidebarOpen]   = useState(false);
-  const [rightOpen,     setRightOpen]     = useState(false);
+  const activeSession    = useDashboardStore((s) => s.activeSession);
+  const setActiveSession = useDashboardStore((s) => s.setActiveSession);
 
-  /* Close drawers when resizing to desktop */
   useEffect(() => {
-    if (isDesktop) { setSidebarOpen(false); setRightOpen(false); }
-  }, [isDesktop]);
+    if (!activeSession) setActiveSession(safeRandomUUID());
+  }, [activeSession, setActiveSession]);
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [rightOpen,   setRightOpen]   = useState(false);
+  const hasDrawerOpen = !isDesktop && (sidebarOpen || rightOpen);
+
+  const leftPanelRef  = usePanelRef();
+  const rightPanelRef = usePanelRef();
+  const [leftCollapsed,  setLeftCollapsed]  = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
+
+  const toggleLeftPanel = () => {
+    const panel = leftPanelRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) panel.expand(); else panel.collapse();
+  };
+  const toggleRightPanel = () => {
+    const panel = rightPanelRef.current;
+    if (!panel) return;
+    if (panel.isCollapsed()) panel.expand(); else panel.collapse();
+  };
 
   /* Lock body scroll when a drawer is open on mobile/tablet */
   useEffect(() => {
-    document.body.style.overflow =
-      (isMobile || isTablet) && (sidebarOpen || rightOpen) ? "hidden" : "";
+    document.body.style.overflow = hasDrawerOpen ? "hidden" : "";
     return () => { document.body.style.overflow = ""; };
-  }, [isMobile, isTablet, sidebarOpen, rightOpen]);
+  }, [hasDrawerOpen]);
 
   const sidebarWidth = isMobile ? 280 : isTablet ? 256 : 280;
   const rightWidth   = isDesktop ? 304 : 300;
+
+  // Persists panel sizes to localStorage between sessions.
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: "repobrain-dashboard-layout",
+    panelIds: isDesktop ? ["left-sidebar", "chat-area", "right-panel"] : ["left-sidebar", "chat-area"],
+    storage: ssrSafeStorage,
+  });
+
+  // All hooks are declared above this line — safe to bail out now.
+  if (!session) return null;
 
   return (
     <motion.div
@@ -68,7 +119,7 @@ export function DashboardPage() {
 
       {/* Drawer backdrop */}
       <AnimatePresence>
-        {(sidebarOpen || rightOpen) && (
+        {hasDrawerOpen && (
           <motion.div
             key="bd"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -79,39 +130,69 @@ export function DashboardPage() {
         )}
       </AnimatePresence>
 
-      {/* ── 3-column layout ── */}
+      {/* ── 3-column layout, resizable on tablet + desktop ── */}
       <div style={{ position: "relative", zIndex: 2, display: "flex", width: "100%", height: "100%" }}>
-
-        {/* Sidebar — inline on tablet + desktop */}
-        {!isMobile && (
-          <div style={{ width: sidebarWidth, minWidth: sidebarWidth, height: "100%", flexShrink: 0 }}>
-            <LeftSidebar
-              connectedRepo={connectedRepo} onConnect={setConnectedRepo}
-              activeSession={activeSession}  setActiveSession={setActiveSession}
+        {isMobile ? (
+          <div style={{ flex: 1, height: "100%", overflow: "hidden", minWidth: 0 }}>
+            <ChatArea
+              isMobile isTablet={isTablet}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onOpenRightPanel={() => setRightOpen(true)}
+              showRightToggle={!isDesktop}
               isDark={isDark} setIsDark={setIsDark}
-              isMobile={false} isTablet={isTablet}
             />
           </div>
-        )}
+        ) : (
+          <Group
+            orientation="horizontal"
+            style={{ width: "100%", height: "100%" }}
+            defaultLayout={defaultLayout}
+            onLayoutChanged={onLayoutChanged}
+          >
+            <Panel
+              id="left-sidebar" defaultSize="19%" minSize="14%" maxSize="34%"
+              collapsible collapsedSize="0%" panelRef={leftPanelRef}
+              onResize={() => setLeftCollapsed(!!leftPanelRef.current?.isCollapsed())}
+            >
+              <LeftSidebar
+                isDark={isDark} setIsDark={setIsDark}
+                isMobile={false} isTablet={isTablet}
+                showCollapseToggle={isDesktop}
+                onToggleCollapse={toggleLeftPanel}
+              />
+            </Panel>
 
-        {/* Chat area */}
-        <div style={{ flex: 1, height: "100%", overflow: "hidden", minWidth: 0 }}>
-          <ChatArea
-            repo={connectedRepo}
-            isMobile={isMobile} isTablet={isTablet}
-            onOpenSidebar={() => setSidebarOpen(true)}
-            onOpenRightPanel={() => setRightOpen(true)}
-            showRightToggle={!isDesktop}
-            isDark={isDark} setIsDark={setIsDark}
-            activeSession={activeSession}
-          />
-        </div>
+            <ResizeHandle />
 
-        {/* Right panel — inline on desktop only */}
-        {isDesktop && (
-          <div style={{ width: rightWidth, minWidth: rightWidth, height: "100%", flexShrink: 0 }}>
-            <RightPanel repo={connectedRepo} isMobile={false} />
-          </div>
+            <Panel id="chat-area" minSize="30%">
+              <ChatArea
+                isMobile={false} isTablet={isTablet}
+                onOpenSidebar={() => setSidebarOpen(true)}
+                onOpenRightPanel={() => setRightOpen(true)}
+                showRightToggle={!isDesktop}
+                isDark={isDark} setIsDark={setIsDark}
+                showLeftCollapseToggle={isDesktop}
+                leftCollapsed={leftCollapsed}
+                onToggleLeftPanel={toggleLeftPanel}
+                showRightCollapseToggle={isDesktop}
+                rightCollapsed={rightCollapsed}
+                onToggleRightPanel={toggleRightPanel}
+              />
+            </Panel>
+
+            {isDesktop && (
+              <>
+                <ResizeHandle />
+                <Panel
+                  id="right-panel" defaultSize="21%" minSize="14%" maxSize="34%"
+                  collapsible collapsedSize="0%" panelRef={rightPanelRef}
+                  onResize={() => setRightCollapsed(!!rightPanelRef.current?.isCollapsed())}
+                >
+                  <RightPanel isMobile={false} />
+                </Panel>
+              </>
+            )}
+          </Group>
         )}
       </div>
 
@@ -125,8 +206,6 @@ export function DashboardPage() {
             style={{ position: "fixed", left: 0, top: 0, height: "100%", width: sidebarWidth, zIndex: 60 }}
           >
             <LeftSidebar
-              connectedRepo={connectedRepo} onConnect={setConnectedRepo}
-              activeSession={activeSession}  setActiveSession={setActiveSession}
               isDark={isDark} setIsDark={setIsDark}
               isMobile onClose={() => setSidebarOpen(false)}
             />
@@ -143,7 +222,7 @@ export function DashboardPage() {
             transition={{ type: "spring", damping: 28, stiffness: 260 }}
             style={{ position: "fixed", right: 0, top: 0, height: "100%", width: rightWidth, zIndex: 60 }}
           >
-            <RightPanel repo={connectedRepo} isMobile onClose={() => setRightOpen(false)} />
+            <RightPanel isMobile onClose={() => setRightOpen(false)} />
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,36 +1,65 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# RepoMind Frontend
 
-## Getting Started
+RepoMind is a Next.js frontend for connecting GitHub repositories, starting indexing jobs, and chatting with code context from a connected backend.
 
-First, run the development server:
+## Features
+
+- Connect GitHub repositories for indexing.
+- Choose the branch that contains the code context you want to explore.
+- Review repository details before launching an indexing run.
+- Track repository processing status from the dashboard.
+- Ask questions against indexed code context.
+
+## Requirements
+
+- Node.js
+- The package manager already locked in this repository
+- Backend, database, and Redis services for indexing and chat workflows
+
+## Scripts
+
+- `npm run dev` starts the local development server.
+- `npm run build` creates a production build.
+- `npm run start` serves the production build.
+- `npm run lint` runs ESLint checks.
+- `npm run worker:indexing` starts the indexing worker.
+
+## Local Development
+
+Run commands from the repository root so the configured environment and scripts resolve consistently.
+
+Create a local environment file from the tracked example before starting services.
+
+```bash
+cp .env.example .env
+```
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) to use the app.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Keep the frontend and backend services running together when testing repository indexing or chat flows. Dashboard chat works best after indexing has completed for the selected repository branch.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Environment
 
-## Learn More
+Set `NEXT_PUBLIC_API_URL` when the frontend should call a deployed backend instead of a local service.
 
-To learn more about Next.js, take a look at the following resources:
+Server-side routes and workers also use service, database, auth, and Redis environment variables. Keep local secrets in `.env`, and update `.env.example` when adding a new required variable.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Troubleshooting
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+If indexing status does not update, confirm the backend, database, Redis, and worker services are running.
 
-## Deploy on Vercel
+If chat has no useful context, verify that indexing completed for the selected branch.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+If authentication callbacks fail locally, confirm the auth base URL matches the dev server URL.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Before Sharing Changes
+
+Run lint checks before sharing changes that touch UI, routing, server handlers, or worker behavior.
+
+```bash
+npm run lint
+```

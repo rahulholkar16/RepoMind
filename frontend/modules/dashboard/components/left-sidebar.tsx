@@ -1,108 +1,153 @@
-import { useState } from "react";
-import { Plus, Sun, Moon, X } from "lucide-react";
-import { toast } from "sonner";
-import { RepoBrainMark } from "@/components/RepoBrainMark";
-import type { RepoInfo, Session  } from "@/lib/types";
-import { RepoConnect } from "./sidebar/repo-connect";
-import { SessionHistory } from "./sidebar/session-history";
+"use client";
 
-interface LeftSidebarProps {
-  connectedRepo: RepoInfo | null;
-  onConnect: (repo: RepoInfo) => void;
-  activeSession: string;
-  setActiveSession: (id: string) => void;
-  isDark: boolean;
-  setIsDark: (v: boolean) => void;
-  isMobile?: boolean;
-  isTablet?: boolean;
-  onClose?: () => void;
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { Plus, Sun, Moon, X, LogOut, PanelLeftClose } from "lucide-react";
+import { toast } from "sonner";
+import { RepoBrainMark } from "@/shared/components/RepoBrainMark";
+import { Button } from "@/shared/components/ui/button";
+import { Separator } from "@/shared/components/ui/separator";
+import type { RepoInfo, LeftSidebarProps } from "@/types";
+import { RepoConnect } from "./sidebar/repo-connect";
+import { BranchSelectDialog } from "./sidebar/branch-select-dialog";
+import { SessionHistory } from "./sidebar/session-history";
+import { useDashboardStore } from "@/modules/dashboard/store/use-dashboard-store";
+import { getRepositoryTree, getSessions, connectRepoRecord, createNewSession } from "@/lib/api";
+import { authClient } from "@/lib/auth-client";
+import pollIndexJob from "@/modules/dashboard/utils/poll-index-job";
+import { parseRepoUrl } from "@/modules/dashboard/utils/parse-repo-url";
+import type { RepoBranch, RepoInfoResponse } from "@/types";
+
+interface PendingRepo {
+  url: string;
+  owner: string;
+  name: string;
+  repoInfo: RepoInfoResponse | null;
 }
 
-import { cloneRepository, indexRepository, getTechStack, getArchitecture, getRepositoryTree } from "@/lib/api";
+export function LeftSidebar({ isDark, setIsDark, isMobile = false, isTablet = false, onClose, showCollapseToggle = false, onToggleCollapse }: LeftSidebarProps) {
+  const router = useRouter();
+  const connectedRepo    = useDashboardStore((s) => s.connectedRepo);
+  const setConnectedRepo = useDashboardStore((s) => s.setConnectedRepo);
+  const activeSession    = useDashboardStore((s) => s.activeSession);
+  const setActiveSession = useDashboardStore((s) => s.setActiveSession);
+  const sessions         = useDashboardStore((s) => s.sessions);
+  const addSession       = useDashboardStore((s) => s.addSession);
+  const setSessions      = useDashboardStore((s) => s.setSessions);
+  const resetLiveTools   = useDashboardStore((s) => s.resetLiveTools);
+  const selectedBranch   = useDashboardStore((s) => s.selectedBranch);
+  const setSelectedBranch = useDashboardStore((s) => s.setSelectedBranch);
 
-const INITIAL_SESSIONS: Session[] = [];
-
-export function LeftSidebar({ connectedRepo, onConnect, activeSession, setActiveSession, isDark, setIsDark, isMobile = false, isTablet = false, onClose }: LeftSidebarProps) {
   const [urlInput,   setUrlInput]   = useState("");
   const [connecting, setConnecting] = useState(false);
-  const [sessions,   setSessions]   = useState<Session[]>(INITIAL_SESSIONS);
+  const [reindexing, setReindexing] = useState(false);
 
-  async function handleConnect() {
+  const [branchDialogOpen, setBranchDialogOpen] = useState(false);
+  const [branches, setBranches]           = useState<RepoBranch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [pendingRepo, setPendingRepo] = useState<PendingRepo | null>(null);
+
+  useEffect(() => {
+    getSessions()
+      .then(setSessions)
+      .catch((e) => console.warn("Could not load session history:", e));
+  }, [setSessions]);
+
+  
+  async function openBranchPicker() {
     if (connecting || !urlInput.trim()) return;
+
+    const parsed = parseRepoUrl(urlInput);
+    if (!parsed) {
+      toast.error("Invalid repository path. Use format: owner/name");
+      return;
+    }
+    const { owner, name, repoUrl } = parsed;
+
+    setPendingRepo({ url: repoUrl, owner, name, repoInfo: null });
+    setBranches([]);
+    setBranchesLoading(true);
+    setBranchDialogOpen(true);
+
+    try {
+      const res = await fetch(`/api/github/branches?repo_url=${encodeURIComponent(repoUrl)}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.detail || "Failed to fetch branches");
+      }
+      setBranches(data.branches);
+      setPendingRepo((prev) => (prev ? { ...prev, repoInfo: data.repoInfo ?? null } : prev));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to fetch branches";
+      toast.error(message);
+      setBranchDialogOpen(false);
+      setPendingRepo(null);
+    } finally {
+      setBranchesLoading(false);
+    }
+  }
+
+  // Fetch Repo Tree 
+  async function fetchFileTree(repoUrl: string) {
+    try {
+      const treeRes = await getRepositoryTree(repoUrl);
+      return treeRes.tree;
+    } catch (e) {
+      console.error("Failed to fetch file tree:", e);
+      return undefined;
+    }
+  }
+
+  // Queues indexing and waits for it to finish, returning the chunk count.
+  async function indexAndWait(repoUrl: string, branchName?: string): Promise<number | undefined> {
+    const enqueueRes = await fetch("/api/index-repo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo_url: repoUrl, branch: branchName }),
+    });
+    if (!enqueueRes.ok) {
+      throw new Error("Failed to queue repository indexing");
+    }
+
+    const { jobId } = await enqueueRes.json();
+    const indexRes = await pollIndexJob(jobId);
+    return typeof indexRes?.total_chunks === "number" ? indexRes.total_chunks : undefined;
+  }
+
+  
+  async function finalizeConnect(branchName: string) {
+    if (!pendingRepo) return;
+    const { url: repoUrl, owner, name, repoInfo } = pendingRepo;
+    setSelectedBranch(branchName);
+    setPendingRepo(null);
     setConnecting(true);
 
     try {
-      // Normalize URL and extract owner/repo
-      let cleaned = urlInput.trim()
-        .replace(/^https?:\/\/github\.com\//, "")
-        .replace(/^github\.com\//, "");
-      // Remove trailing slash or .git
-      cleaned = cleaned.replace(/\.git$/, "").replace(/\/$/, "");
-      
-      const parts = cleaned.split("/");
-      if (parts.length < 2) {
-        throw new Error("Invalid repository path. Use format: owner/name");
-      }
-      const owner = parts[0];
-      const name = parts[1];
-      const repoUrl = `https://github.com/${owner}/${name}`;
-
-      // 1. Fetch real metadata from GitHub API (with fallback if rate-limited or offline)
-      let repoData: RepoInfo = {
+      const repoData: RepoInfo = {
         owner,
         name,
-        language: "TypeScript",
-        stars: 1200,
-        description: "GitHub repository analyzed by RepoBrain",
+        language: repoInfo?.language ?? "Unknown",
+        stars: repoInfo?.stars ?? 0,
+        description: repoInfo?.description ?? "",
       };
 
-      try {
-        const ghRes = await fetch(`https://api.github.com/repos/${owner}/${name}`);
-        if (ghRes.ok) {
-          const ghJson = await ghRes.json();
-          repoData = {
-            owner: ghJson.owner?.login || owner,
-            name: ghJson.name || name,
-            language: ghJson.language || "TypeScript",
-            stars: ghJson.stargazers_count || 0,
-            description: ghJson.description || "No description provided.",
-          };
-        }
-      } catch (e) {
-        console.warn("Could not fetch github metadata, using fallbacks:", e);
-      }
+      repoData.fileTree = await fetchFileTree(repoUrl);
+      repoData.indexedChunks = await indexAndWait(repoUrl, branchName);
 
-      // 2. Clone and Index the repository in the backend AI services
-      await cloneRepository(repoUrl);
-      const indexRes = await indexRepository(repoUrl);
+      const { repo, session } = await connectRepoRecord({
+        repoUrl,
+        owner,
+        name,
+        language: repoData.language,
+        stars: repoData.stars,
+        description: repoData.description,
+      });
+      repoData.id = repo.id;
 
-      if (indexRes && typeof indexRes.indexed_chunks === "number") {
-        repoData.indexedChunks = indexRes.indexed_chunks;
-      }
-
-      // 3. Fetch Tech Stack, Architecture, and File Tree reports
-      try {
-        const tsRes = await getTechStack(repoUrl);
-        repoData.techStack = tsRes.answer;
-      } catch (e) {
-        console.error("Failed to fetch tech stack:", e);
-      }
-
-      try {
-        const archRes = await getArchitecture(repoUrl);
-        repoData.architecture = archRes;
-      } catch (e) {
-        console.error("Failed to fetch architecture:", e);
-      }
-
-      try {
-        const treeRes = await getRepositoryTree(repoUrl);
-        repoData.fileTree = treeRes.tree;
-      } catch (e) {
-        console.error("Failed to fetch file tree:", e);
-      }
-
-      onConnect(repoData);
+      setConnectedRepo(repoData);
+      resetLiveTools();
+      addSession({ id: session.threadId, repoName: `${owner}/${name}`, title: session.title, timestamp: "Now" });
+      setActiveSession(session.threadId);
     } catch (err: unknown) {
       const message =
         err instanceof Error && err.message
@@ -114,99 +159,180 @@ export function LeftSidebar({ connectedRepo, onConnect, activeSession, setActive
     }
   }
 
-  function handleNewChat() {
-    const newId = String(Date.now());
-    setSessions(prev => [
-      { id: newId, repoName: connectedRepo ? `${connectedRepo.owner}/${connectedRepo.name}` : "No repo", title: "New conversation", timestamp: "Now" },
-      ...prev,
-    ]);
-    setActiveSession(newId);
-    onClose?.();
+  async function handleReindex() {
+    if (reindexing || !connectedRepo) return;
+    setReindexing(true);
+    const repoUrl = `https://github.com/${connectedRepo.owner}/${connectedRepo.name}`;
+
+    try {
+      const enqueRes = await fetch("/api/index-repo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repo_url: repoUrl, branch: selectedBranch ?? undefined, force: true }),
+      });
+
+      if (!enqueRes.ok) {
+        throw new Error("Failed to queue re-indexing");
+      }
+
+      const { jobId } = await enqueRes.json();
+      toast.info("Re-indexing started — this can take a few minutes for large repos.");
+      const indexRes = await pollIndexJob(jobId);
+
+      if (indexRes && typeof indexRes.total_chunks === "number") {
+        setConnectedRepo({ ...connectedRepo, indexedChunks: indexRes.total_chunks });
+      }
+      toast.success("Repository re-indexed — the agent now sees the latest code.");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to re-index repository.";
+      toast.error(message);
+    } finally {
+      setReindexing(false);
+    }
+  }
+
+  async function handleNewChat() {
+    if (!connectedRepo?.id) {
+      toast.error("Connect a repository first.");
+      return;
+    }
+    resetLiveTools();
+    try {
+      const { session } = await createNewSession(connectedRepo.id);
+      addSession({
+        id: session.threadId,
+        repoName: `${connectedRepo.owner}/${connectedRepo.name}`,
+        title: session.title,
+        timestamp: "Now",
+      });
+      setActiveSession(session.threadId);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to start a new chat.";
+      toast.error(message);
+    } finally {
+      onClose?.();
+    }
+  }
+
+  async function handleSignOut() {
+    await authClient.signOut();
+    router.push("/login");
+    router.refresh();
   }
 
   return (
-    <div style={{
-      width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden",
-      background: "var(--rb-glass-bg-sidebar)",
-      backdropFilter: "var(--rb-glass-backdrop-sidebar)",
-      WebkitBackdropFilter: "var(--rb-glass-backdrop-sidebar)",
-      borderRight: isMobile ? "none" : "1px solid var(--rb-glass-border-sidebar)",
-      fontFamily: "'Inter', sans-serif",
-      boxShadow: isMobile ? "4px 0 32px rgba(0,0,0,0.4)" : "none",
-    }}>
-
-      <div style={{ padding: isMobile ? "16px 18px 14px" : "20px 20px 16px", borderBottom: "1px solid var(--border)", position: "relative", flexShrink: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ flexShrink: 0, display: "flex", alignItems: "center" }}>
+    <div
+      className="w-full h-full flex flex-col overflow-hidden font-sans"
+      style={{
+        background: "var(--rb-glass-bg-sidebar)",
+        backdropFilter: "var(--rb-glass-backdrop-sidebar)",
+        WebkitBackdropFilter: "var(--rb-glass-backdrop-sidebar)",
+        borderRight: isMobile ? "none" : "1px solid var(--rb-glass-border-sidebar)",
+        boxShadow: isMobile ? "4px 0 32px rgba(0,0,0,0.4)" : "none",
+      }}
+    >
+      <div className={`relative flex-shrink-0 border-b border-border ${isMobile ? "px-[18px] pt-4 pb-3.5" : "px-5 pt-5 pb-4"}`}>
+        <div className="flex items-center gap-2.5">
+          <div className="flex-shrink-0 flex items-center">
             <RepoBrainMark size={34} isDark={isDark} />
           </div>
           <div>
-            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: isTablet ? 13 : 15, fontWeight: 600, color: "var(--primary)", letterSpacing: "-0.02em", lineHeight: 1 }}>
+            <div className={`font-mono ${isTablet ? "text-[13px]" : "text-[15px]"} font-semibold text-primary tracking-tight leading-none`}>
               RepoBrain
             </div>
-            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, color: "var(--muted-foreground)", marginTop: 2 }}>
+            <div className="font-mono text-[10px] text-muted-foreground mt-0.5">
               AI Repo Analysis
             </div>
           </div>
         </div>
 
         {isMobile && onClose && (
-          <button
+          <Button
+            variant="outline"
+            size="icon"
             onClick={onClose}
-            style={{ position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--border)", background: "transparent", color: "var(--muted-foreground)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+            className="absolute right-3.5 top-1/2 -translate-y-1/2 w-8 h-8"
           >
             <X size={15} />
-          </button>
+          </Button>
+        )}
+
+        {!isMobile && showCollapseToggle && (
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={onToggleCollapse}
+            title="Hide sidebar"
+            className="absolute right-3.5 top-1/2 -translate-y-1/2 w-8 h-8 hover:border-primary hover:text-primary"
+          >
+            <PanelLeftClose size={15} />
+          </Button>
         )}
       </div>
 
-      <RepoConnect
-        urlInput={urlInput}
-        setUrlInput={setUrlInput}
-        connecting={connecting}
-        onConnect={handleConnect}
-        connectedRepo={connectedRepo}
-        isTablet={isTablet}
-      />
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        <RepoConnect
+          urlInput={urlInput}
+          setUrlInput={setUrlInput}
+          connecting={connecting}
+          onConnect={openBranchPicker}
+          connectedRepo={connectedRepo}
+          isTablet={isTablet}
+          reindexing={reindexing}
+          onReindex={handleReindex}
+        />
 
-      <SessionHistory
-        sessions={sessions}
-        activeSession={activeSession}
-        setActiveSession={setActiveSession}
-        onClose={onClose}
-        isMobile={isMobile}
-      />
-
-      <div style={{ padding: isMobile ? "12px 14px 24px" : "12px 14px 18px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8, flexShrink: 0 }}>
-        <button
-          onClick={handleNewChat}
-          style={{
-            width: "100%", padding: "11px 0", borderRadius: 999,
-            background: "var(--rb-cta-gradient)", color: "#fff",
-            border: "none", fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 600,
-            cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+        <BranchSelectDialog
+          open={branchDialogOpen}
+          onOpenChange={(open) => {
+            setBranchDialogOpen(open);
+            if (!open) setPendingRepo(null);
           }}
-          onMouseEnter={e => (e.currentTarget.style.opacity = "0.88")}
-          onMouseLeave={e => (e.currentTarget.style.opacity = "1")}
+          branches={branches}
+          loading={branchesLoading}
+          onSelect={finalizeConnect}
+        />
+
+        <SessionHistory
+          sessions={connectedRepo ? sessions.filter(s => s.repoName === `${connectedRepo.owner}/${connectedRepo.name}`) : []}
+          activeSession={activeSession}
+          setActiveSession={setActiveSession}
+          onClose={onClose}
+          isMobile={isMobile}
+        />
+      </div>
+
+      <div className={`flex-shrink-0 border-t border-border flex flex-col gap-2 px-3.5 ${isMobile ? "pt-3 pb-6" : "pt-3 pb-[18px]"}`}>
+        <Button
+          onClick={handleNewChat}
+          className="w-full rounded-full text-white gap-1.5 hover:opacity-90 transition-opacity"
+          style={{ background: "var(--rb-cta-gradient)" }}
         >
           <Plus size={14} /> New Chat
-        </button>
+        </Button>
 
-        <button
+        <Separator />
+
+        <Button
+          variant="outline"
           onClick={() => setIsDark(!isDark)}
-          style={{
-            width: "100%", padding: "9px 0", borderRadius: 8,
-            background: "transparent", color: "var(--muted-foreground)",
-            border: "1px solid var(--border)", fontFamily: "'JetBrains Mono', monospace", fontSize: 11,
-            cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-            transition: "all 0.15s",
-          }}
-          onMouseEnter={e => { e.currentTarget.style.borderColor = "var(--primary)"; e.currentTarget.style.color = "var(--primary)"; }}
-          onMouseLeave={e => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.color = "var(--muted-foreground)"; }}
+          className="w-full font-mono text-[11px] gap-1.5 hover:border-primary hover:text-primary"
         >
           {isDark ? <Sun size={12} /> : <Moon size={12} />}
           {isDark ? "Switch to Light" : "Switch to Dark"}
-        </button>
+        </Button>
+
+        <Button
+          variant="outline"
+          onClick={handleSignOut}
+          className="w-full font-mono text-[11px] gap-1.5 hover:border-destructive hover:text-destructive"
+        >
+          <LogOut size={12} /> Sign Out
+        </Button>
+
+        <div className="text-center font-mono text-[10px] text-muted-foreground pt-1">
+          Made by Rahul
+        </div>
       </div>
     </div>
   );

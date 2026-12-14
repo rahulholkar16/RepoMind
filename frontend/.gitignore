@@ -10,6 +10,9 @@
 !.yarn/releases
 !.yarn/versions
 
+
+.vscode/
+
 # testing
 /coverage
 
@@ -32,6 +35,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# production deploy env files (real secrets) — keep the .example templates
+ai-services.env
+frontend.env
 
 # vercel
 .vercel
@@ -39,3 +47,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/generated/prisma

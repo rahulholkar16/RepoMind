@@ -1,14 +1,14 @@
 "use client";
 
 import { Toaster as Sonner, ToasterProps } from "sonner";
-import { useRootContext } from "@/components/RootContext";
+import { useTheme } from "next-themes";
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { isDark } = useRootContext();
+  const { resolvedTheme } = useTheme();
 
   return (
     <Sonner
-      theme={isDark ? "dark" : "light"}
+      theme={resolvedTheme as ToasterProps["theme"]}
       className="toaster group"
       style={
         {

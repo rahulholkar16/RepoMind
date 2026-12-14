@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { getC } from "./landing/landing-theme";
 import { Nav } from "./landing/nav";
 import { Hero } from "./landing/hero";
@@ -8,19 +7,10 @@ import { HowItWorks } from "./landing/how-it-works";
 import { Testimonials } from "./landing/testimonials";
 import { FinalCTA } from "./landing/final-cta";
 import { Footer } from "./landing/footer";
+import type { LandingProps } from "@/types";
 
-interface Props {
-  onEnterApp: () => void;
-  isDark: boolean;
-  setIsDark: (v: boolean) => void;
-}
-
-export function LandingPage({ onEnterApp, isDark, setIsDark }: Props) {
+export function LandingPage({ onEnterApp, isDark, setIsDark }: LandingProps) {
   const C = getC(isDark);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
-  }, [isDark]);
 
   return (
     <div style={{ background: C.BG, color: C.TEXT, fontFamily: "'Inter', sans-serif", overflowX: "hidden", transition: "background 0.3s, color 0.3s" }}>
